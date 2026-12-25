@@ -70,3 +70,5 @@ RUN TESTS
 The tests use artificial data to test the two analysis pipelines. They do not
 replace validation against real experimental files and the reference MATLAB
 scripts.
+
+Dashboard update: sidebar, persistent theme, static/logo.png and favicon.png, figure tabs and session insights. Keep the static folder alongside templates.

@@ -4,6 +4,7 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator
 import re
 import io
 import base64
@@ -202,6 +203,7 @@ def raster_plot(condition_trials, all_trials, color, label, pre_seconds):
     if durations:
         ax.axvline(float(np.median(durations)), color="red", linestyle=":", label="Odor OFF")
     ax.set_xlim(-pre_seconds, max(max_post, 0.1))
+    ax.xaxis.set_major_locator(MultipleLocator(5))
     ax.set_ylim(len(condition_trials) + 0.5, 0.5)
     stride = max(1, int(np.ceil(len(condition_trials) / 30)))
     ticks = list(range(1, len(condition_trials) + 1, stride))
@@ -241,6 +243,36 @@ def total_plot(summaries, key, title, ylabel):
     ax.set_ylim(bottom=0)
     ax.grid(axis="y", alpha=0.25)
     return figure_image(fig)
+
+
+def session_observations(trials, summaries):
+    """Group descriptive totals and zero-response trial numbers by condition."""
+    notes = []
+    for summary in summaries:
+        group = [t for t in trials if t["condition"] == summary["id"]]
+        valid = [t for t in group if t["anticipatory_count"] is not None]
+        # Post-odor means odor OFF to ITI, even in the single-condition report.
+        post = [int(np.sum((t["lick_times_ms"] >= t["odor_off_ms"]) &
+                           (t["lick_times_ms"] < t["analysis_end_ms"])))
+                for t in group if t["odor_off_ms"] is not None]
+        def trial_list(items):
+            return ", ".join(str(t["number"]) for t in items) or "None"
+        def total_text(values):
+            if not values:
+                return "N/A"
+            return str(sum(values)) + (f" (available for {len(values)}/{len(group)} trials)" if len(values) != len(group) else "")
+        bullets = [
+            f"Total trials: {len(group)}",
+            f"Total post-odor licks: {total_text(post)}",
+            f"Total rewards: {summary['total_rewards']}",
+            f"Total anticipatory licks: {total_text([t['anticipatory_count'] for t in valid])}",
+            f"Trials without anticipatory licking: {trial_list([t for t in valid if t['anticipatory_count'] == 0]) if valid else 'N/A'}",
+            f"Trials without rewards: {trial_list([t for t in group if t['reward_count'] == 0])}",
+        ]
+        if len(valid) != len(group):
+            bullets.append(f"Anticipatory licking unavailable in trials: {trial_list([t for t in group if t['anticipatory_count'] is None])}")
+        notes.append({"name": summary["name"], "color": summary["color"], "bullets": bullets})
+    return notes
 
 
 def delete_upload():
@@ -332,8 +364,9 @@ def analyze():
 
         selected_plots = set(request.form.getlist("plots")) & {x[0] for x in PLOT_OPTIONS}
         selected_totals = set(request.form.getlist("totals")) & {x[0] for x in TOTAL_OPTIONS}
-        if not selected_plots and not selected_totals:
-            raise ValueError("Select at least one figure.")
+        show_words = request.form.get("in_words") == "yes"
+        if not selected_plots and not selected_totals and not show_words:
+            raise ValueError("Select at least one figure or In words.")
 
         data = sio.loadmat(path, simplify_cells=True)
         names = trial_names_from(data)
@@ -362,13 +395,13 @@ def analyze():
             group = [t for t in trials if t["condition"] == summary["id"]]
             cid, label, color = summary["id"], summary["name"], summary["color"]
             if "raster" in selected_plots:
-                generated.append({"title": f"{label} — Raster plot", "image": raster_plot(group, trials, color, label, pre_seconds)})
+                generated.append({"category": "raster", "title": f"{label} — Raster plot", "image": raster_plot(group, trials, color, label, pre_seconds)})
             if "licks" in selected_plots:
-                generated.append({"title": f"{label} — Licks per trial", "image": trial_plot(group, "lick_count", color, label, "Licks per trial", "Number of licks")})
+                generated.append({"category": "licks", "title": f"{label} — Licks per trial", "image": trial_plot(group, "lick_count", color, label, "Licks per trial", "Number of licks")})
             if "rewards" in selected_plots:
-                generated.append({"title": f"{label} — Rewards per trial", "image": trial_plot(group, "reward_count", color, label, "Rewards per trial", "Number of rewards")})
+                generated.append({"category": "rewards", "title": f"{label} — Rewards per trial", "image": trial_plot(group, "reward_count", color, label, "Rewards per trial", "Number of rewards")})
             if "anticipatory" in selected_plots:
-                generated.append({"title": f"{label} — Anticipatory licks per trial", "image": trial_plot(group, "anticipatory_count", color, label, "Anticipatory licks per trial", "Number of licks")})
+                generated.append({"category": "anticipatory", "title": f"{label} — Anticipatory licks per trial", "image": trial_plot(group, "anticipatory_count", color, label, "Anticipatory licks per trial", "Number of licks")})
 
         total_definitions = {
             "total_licks": ("Total licks by condition", "Total licks"),
@@ -379,13 +412,15 @@ def analyze():
             if key in selected_totals:
                 title, ylabel = total_definitions[key]
                 if key != "total_anticipatory" or any(s["total_anticipatory"] is not None for s in summaries):
-                    generated.append({"title": title, "image": total_plot(summaries, key, title, ylabel)})
+                    generated.append({"category": "totals", "title": title, "image": total_plot(summaries, key, title, ylabel)})
 
         warnings = []
         if any(t["anticipatory_count"] is None for t in trials):
             warnings.append("Some trials have no valid odor-off event; anticipatory counts are omitted for those trials.")
         return render_template("index.html", page="results", filename=session.get("filename"),
                                summaries=summaries, generated=generated, warnings=warnings,
+                               observations=session_observations(trials, summaries) if show_words else [],
+                               show_words=show_words,
                                iti_seconds=iti_seconds, pre_seconds=pre_seconds)
     except Exception as exc:
         flash(str(exc))
