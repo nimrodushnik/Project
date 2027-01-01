@@ -11,8 +11,10 @@ import base64
 import os
 import uuid
 from werkzeug.utils import secure_filename
+from extras import demo_file, csv_text
 
 app = Flask(__name__)
+app.json.sort_keys = False
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "local-development-key")
 UPLOAD_FOLDER = os.path.join(app.instance_path, "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -21,10 +23,26 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 ODOR_ON, ODOR_OFF, REWARD, TRIAL_END = 23, 24, 27, 18
 
 PALETTE = {
-    "green": ("Green", "#269653"), "purple": ("Purple", "#8652a8"),
-    "blue": ("Blue", "#3979bd"), "orange": ("Orange", "#d98a32"),
-    "red": ("Red", "#ce5151"), "teal": ("Teal", "#279d9a"),
-    "black": ("Black", "#30343b"), "pink": ("Pink", "#d56b9b"),
+    # Rainbow colors
+    "red":       ("Red", "#DC3545"),
+    "orange":    ("Orange", "#F28C28"),
+    "yellow":    ("Yellow", "#E5B800"),
+    "lime":      ("Lime", "#8CBF26"),
+    "green":     ("Green", "#239B56"),
+    "teal":      ("Teal", "#159A9C"),
+    "blue":      ("Blue", "#3276C3"),
+    "indigo":    ("Indigo", "#5145A6"),
+    "purple":    ("Purple", "#913DB5"),
+    "pink":      ("Pink", "#D65A94"),
+
+    # Additional shades
+    "burgundy":  ("Burgundy", "#8C2946"),
+    "brown":     ("Brown", "#94613C"),
+    "sage":      ("Sage", "#83A68B"),
+    "sky":       ("Sky Blue", "#63B3ED"),
+    "lavender":  ("Lavender", "#AC91D6"),
+    "slate":     ("Slate", "#64748B"),
+    "black":     ("Black", "#252525"),
 }
 PLOT_OPTIONS = [("raster", "Raster plot"), ("licks", "Licks per trial"),
                 ("rewards", "Rewards per trial"),
@@ -169,7 +187,7 @@ def analyze_interleaved_conditions(data, names, condition_ids, iti_seconds):
 
 def figure_image(fig):
     buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", dpi=160, bbox_inches="tight")
+    fig.savefig(buffer, format="png", dpi=300, bbox_inches="tight")
     plt.close(fig)
     buffer.seek(0)
     return base64.b64encode(buffer.read()).decode("ascii")
@@ -292,6 +310,7 @@ def upload():
             flash("Please select a MATLAB (.mat) file.")
             return redirect(url_for("upload"))
         delete_upload()
+        session.pop("demo", None)
         filename = secure_filename(uploaded.filename) or "session.mat"
         path = os.path.join(UPLOAD_FOLDER, f"{uuid.uuid4().hex}_{filename}")
         uploaded.save(path)
@@ -417,7 +436,9 @@ def analyze():
         warnings = []
         if any(t["anticipatory_count"] is None for t in trials):
             warnings.append("Some trials have no valid odor-off event; anticipatory counts are omitted for those trials.")
-        return render_template("index.html", page="results", filename=session.get("filename"),
+        export_csv = csv_text(['file','condition','trial','licks (figure definition)','post-odor licks','rewards','anticipatory licks'], [[session.get('filename'), labels[t['condition']], t['number'], t['lick_count'], int(np.sum((t['lick_times_ms'] >= t['odor_off_ms']) & (t['lick_times_ms'] < t['analysis_end_ms']))) if t['odor_off_ms'] is not None else None, t['reward_count'], t['anticipatory_count']] for t in trials])
+        report_notes = [f"{g['name']}: " + '; '.join(g['bullets']) for g in session_observations(trials,summaries)]
+        return render_template("index.html", page="results", export_csv=export_csv, report_notes=report_notes, report_settings=f"{session.get('filename')} | ITI {iti_seconds}s | Pre-odor {pre_seconds}s", filename=session.get("filename"),
                                summaries=summaries, generated=generated, warnings=warnings,
                                observations=session_observations(trials, summaries) if show_words else [],
                                show_words=show_words,
@@ -427,9 +448,42 @@ def analyze():
         return redirect(url_for("configure"))
 
 
+@app.route("/choose")
+def analysis_choice():
+    return render_template("index.html", page="choice")
+
+
+from longitudinal import register
+cleanup_longitudinal = register(app, inspect_file, trial_names_from, analyze_single_condition,
+                                analyze_interleaved_conditions, figure_image, PALETTE, UPLOAD_FOLDER)
+
+
+@app.route('/demo', methods=['GET','POST'])
+def demo():
+    if request.method == 'GET':
+        return render_template('index.html', page='demo')
+    mode = request.form.get('mode')
+    if mode not in ('single','two','long'):
+        return redirect(url_for('demo'))
+    delete_upload(); cleanup_longitudinal(); session.clear()
+    session['demo'] = mode
+    if mode == 'long':
+        items=[]
+        for day,label in enumerate(['baseline','day1','day2','day3','retest']):
+            stored=uuid.uuid4().hex+'.mat'; path=os.path.join(UPLOAD_FOLDER,stored)
+            demo_file(path,2,day)
+            items.append(dict(name='demo_'+label+'.mat',stored=stored,meta=inspect_file(path),label=label))
+        session['long_files']=items
+        return redirect(url_for('multiple_configure'))
+    path=os.path.join(UPLOAD_FOLDER,uuid.uuid4().hex+'.mat')
+    demo_file(path,1 if mode=='single' else 2)
+    session['upload_path']=path; session['filename']='demo_'+mode+'.mat'; session['metadata']=inspect_file(path)
+    return redirect(url_for('configure'))
+
 @app.route("/reset")
 def reset():
     delete_upload()
+    cleanup_longitudinal()
     session.clear()
     return redirect(url_for("home"))
 

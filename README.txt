@@ -72,3 +72,16 @@ replace validation against real experimental files and the reference MATLAB
 scripts.
 
 Dashboard update: sidebar, persistent theme, static/logo.png and favicon.png, figure tabs and session insights. Keep the static folder alongside templates.
+
+LONGITUDINAL ANALYSIS
+Choose Analyze > Multiple sessions. Upload at least two distinct recordings
+from the same animal. Set ITI for each file, confirm session labels and
+condition mapping. Separate blocks can share a label if conditions differ.
+Baseline labels sort first, retest last, other labels in natural order.
+Graphs use post-odor licks (odor OFF to ITI), rewards (code 27), and
+anticipatory licks (odor ON to OFF). Graphs use session totals, not per-trial averages. Across-session means
+weight each available session equally. Missing or incomplete totals are N/A.
+Pre-odor display is not needed. Single-session analysis is unchanged.
+longitudinal.py is required alongside app.py. No extra dependencies.
+
+UX update: Demo generates deterministic synthetic MAT files on demand. The report is a standalone HTML file (open in a browser and print to PDF if desired). CSV and ZIP exports run locally in the browser. Session order is editable; configuration is remembered in browser session storage for the current upload. No new dependencies.
